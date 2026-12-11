@@ -57,6 +57,24 @@
   .speed.on { background: linear-gradient(180deg, #4f8a5f, #33623f); }
   .label { font-size: 14px; opacity: .75; margin: 0 0 8px 4px; }
   .btn:disabled { opacity: .45; }
+  #resume { text-align: center; font-size: 15px; min-height: 20px; margin: -6px 0 14px; color: #ffd27a; }
+  #restart { display: none; width: 100%; font-size: 15px; padding: 12px 0; margin: -4px 0 16px;
+    background: linear-gradient(180deg, #48584e, #323f37);
+    box-shadow: 0 6px 0 #1b231e, 0 10px 16px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.15); }
+  .lock { width: 100%; font-size: 22px; padding: 20px 0; margin-top: 22px;
+    background: linear-gradient(180deg, #a84f4f, #7e3232);
+    box-shadow: 0 8px 0 #4a1b1b, 0 14px 22px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,255,255,.25); }
+  .lock:active { box-shadow: 0 2px 0 #4a1b1b, 0 5px 10px rgba(0,0,0,.5); }
+  #lockLayer { position: fixed; inset: 0; z-index: 50; display: none;
+    background: rgba(8,12,10,.82); color: #eef3ee; touch-action: none;
+    flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    font-size: 22px; padding: 30px; user-select: none; -webkit-user-select: none; }
+  #lockLayer.on { display: flex; }
+  #lockLayer .big { font-size: 64px; margin-bottom: 14px; }
+  #lockLayer .hint { font-size: 17px; opacity: .8; margin-top: 10px; }
+  #lockBar { width: 70%; height: 14px; border-radius: 8px; background: #2c3a31; margin-top: 26px; overflow: hidden; }
+  #lockFill { height: 100%; width: 0; background: #7fc48f; }
+  #lockTime { font-size: 26px; margin-top: 18px; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -65,6 +83,8 @@
     <button class="btn open" id="openBtn">Open MP3 / WAV</button>
     <input type="file" id="file" accept="audio/*,.mp3,.wav" hidden>
     <div id="name">No file loaded</div>
+    <div id="resume"></div>
+    <button class="btn" id="restart">Start from the beginning instead</button>
 
     <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled>
     <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
@@ -87,6 +107,16 @@
       <button class="btn speed" data-rate="1.25">1.25x</button>
       <button class="btn speed" data-rate="1.5">1.5x</button>
     </div>
+
+    <button class="btn lock" id="lockBtn">🔒 Lock Screen</button>
+  </div>
+
+  <div id="lockLayer">
+    <div class="big">🔒</div>
+    <div>Locked</div>
+    <div class="hint">Press and hold anywhere for 2 seconds to unlock</div>
+    <div id="lockBar"><div id="lockFill"></div></div>
+    <div id="lockTime"></div>
   </div>
 
   <audio id="audio" preload="auto"></audio>
@@ -111,9 +141,51 @@
 
   document.getElementById('openBtn').onclick = () => fileIn.click();
 
+  // ---- remember position ----
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const resumeEl = document.getElementById('resume');
+  const restartBtn = document.getElementById('restart');
+  let fileKey = null, pendingSeek = 0, lastSave = 0;
+
+  const savePos = () => {
+    if (!fileKey || !audio.src || pendingSeek) return;
+    const t = audio.currentTime || 0;
+    store.set(fileKey, { t: t, d: audio.duration || 0, at: Date.now() });
+    store.set('oap-last', { name: nameEl.textContent, t: t });
+  };
+
+  const showLast = () => {
+    const last = store.get('oap-last');
+    if (last && last.name && last.t > 2) {
+      resumeEl.textContent = 'Last time: ' + last.name + ' at ' + fmt(last.t) + '. Open it again to pick up there.';
+    }
+  };
+  showLast();
+
+  restartBtn.onclick = () => {
+    pendingSeek = 0;
+    audio.currentTime = 0;
+    restartBtn.style.display = 'none';
+    resumeEl.textContent = 'Starting from the beginning.';
+    savePos();
+  };
+
   fileIn.onchange = () => {
     const f = fileIn.files[0];
     if (!f) return;
+    fileKey = 'oap-pos:' + f.name + ':' + f.size;
+    const saved = store.get(fileKey);
+    pendingSeek = (saved && saved.t > 2) ? Math.max(0, saved.t - 3) : 0;
+    if (pendingSeek) {
+      resumeEl.textContent = 'Picking up where you left off: ' + fmt(pendingSeek);
+      restartBtn.style.display = 'block';
+    } else {
+      resumeEl.textContent = '';
+      restartBtn.style.display = 'none';
+    }
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(f);
     audio.src = url;
@@ -126,13 +198,21 @@
   audio.onloadedmetadata = () => {
     seek.max = audio.duration;
     dur.textContent = fmt(audio.duration);
+    if (pendingSeek) {
+      audio.currentTime = Math.min(pendingSeek, audio.duration || pendingSeek);
+      seek.value = audio.currentTime;
+      cur.textContent = fmt(audio.currentTime);
+      pendingSeek = 0;
+    }
   };
   audio.ontimeupdate = () => {
+    const now = Date.now();
+    if (now - lastSave > 1000) { lastSave = now; savePos(); }
     if (!seeking) seek.value = audio.currentTime;
     cur.textContent = fmt(audio.currentTime);
   };
   audio.onplay = () => playBtn.textContent = '❚❚ Pause';
-  audio.onpause = () => playBtn.textContent = '▶ Play';
+  audio.onpause = () => { playBtn.textContent = '▶ Play'; savePos(); };
   audio.onended = () => playBtn.textContent = '▶ Play';
 
   playBtn.onclick = () => audio.paused ? audio.play() : audio.pause();
@@ -151,6 +231,43 @@
     audio.playbackRate = rate;
     document.querySelectorAll('.speed').forEach(x => x.classList.toggle('on', x === b));
   });
+  document.addEventListener('visibilitychange', savePos);
+  window.addEventListener('pagehide', savePos);
+
+  // ---- lock screen ----
+  const lockLayer = document.getElementById('lockLayer');
+  const lockFill = document.getElementById('lockFill');
+  const lockTime = document.getElementById('lockTime');
+  let holdStart = 0, holdTimer = null, clockTimer = null;
+
+  const updateLockTime = () => { lockTime.textContent = fmt(audio.currentTime) + ' / ' + fmt(audio.duration); };
+  document.getElementById('lockBtn').onclick = () => {
+    lockLayer.classList.add('on');
+    updateLockTime();
+    clockTimer = setInterval(updateLockTime, 500);
+  };
+  const stopHold = () => {
+    clearInterval(holdTimer); holdTimer = null; lockFill.style.width = '0';
+  };
+  const startHold = e => {
+    e.preventDefault();
+    holdStart = Date.now();
+    clearInterval(holdTimer);
+    holdTimer = setInterval(() => {
+      const p = Math.min(1, (Date.now() - holdStart) / 2000);
+      lockFill.style.width = (p * 100) + '%';
+      if (p >= 1) {
+        stopHold();
+        clearInterval(clockTimer);
+        lockLayer.classList.remove('on');
+      }
+    }, 50);
+  };
+  lockLayer.addEventListener('pointerdown', startHold);
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => lockLayer.addEventListener(ev, stopHold));
+  lockLayer.addEventListener('contextmenu', e => e.preventDefault());
+  lockLayer.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); }, true);
+
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
   }
