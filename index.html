@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Offline Audio Player</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d2b22">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: linear-gradient(160deg, #1d2b22, #0f1712);
+    color: #eef3ee;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 20px 16px 40px;
+  }
+  h1 { font-size: 22px; margin: 6px 0 18px; letter-spacing: .5px; }
+  .card {
+    width: 100%; max-width: 480px;
+    background: #22332a; border-radius: 22px; padding: 20px;
+    box-shadow: 0 14px 30px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .btn {
+    border: none; border-radius: 18px; color: #fff; font-weight: 700;
+    cursor: pointer; user-select: none;
+    background: linear-gradient(180deg, #4f8a5f, #33623f);
+    box-shadow: 0 8px 0 #1c3b25, 0 14px 22px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,255,255,.25);
+    transition: transform .06s, box-shadow .06s;
+  }
+  .btn:active {
+    transform: translateY(6px);
+    box-shadow: 0 2px 0 #1c3b25, 0 5px 10px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.2);
+  }
+  .open { width: 100%; font-size: 20px; padding: 18px; margin-bottom: 18px;
+    background: linear-gradient(180deg, #5d7fa8, #3c5c82);
+    box-shadow: 0 8px 0 #22384f, 0 14px 22px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,255,255,.25); }
+  .open:active { box-shadow: 0 2px 0 #22384f, 0 5px 10px rgba(0,0,0,.5); }
+  #name { text-align: center; font-size: 16px; opacity: .9; min-height: 22px;
+    word-break: break-word; margin-bottom: 14px; }
+  input[type=range] { width: 100%; height: 34px; accent-color: #7fc48f; }
+  .times { display: flex; justify-content: space-between; font-size: 15px;
+    opacity: .85; margin: 2px 2px 20px; font-variant-numeric: tabular-nums; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+  .skip { font-size: 22px; padding: 22px 0; }
+  .play { width: 100%; font-size: 30px; padding: 26px 0; margin-bottom: 22px;
+    background: linear-gradient(180deg, #d9a441, #b07d22);
+    box-shadow: 0 8px 0 #6b4a10, 0 14px 22px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,255,255,.3); }
+  .play:active { box-shadow: 0 2px 0 #6b4a10, 0 5px 10px rgba(0,0,0,.5); }
+  .speeds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .speed { font-size: 16px; padding: 12px 0;
+    background: linear-gradient(180deg, #48584e, #323f37);
+    box-shadow: 0 6px 0 #1b231e, 0 10px 16px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.15); }
+  .speed.on { background: linear-gradient(180deg, #4f8a5f, #33623f); }
+  .label { font-size: 14px; opacity: .75; margin: 0 0 8px 4px; }
+  .btn:disabled { opacity: .45; }
+</style>
+</head>
+<body>
+  <h1>Offline Audio Player</h1>
+  <div class="card">
+    <button class="btn open" id="openBtn">Open MP3 / WAV</button>
+    <input type="file" id="file" accept="audio/*,.mp3,.wav" hidden>
+    <div id="name">No file loaded</div>
+
+    <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled>
+    <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+
+    <button class="btn play" id="playBtn" disabled>▶ Play</button>
+
+    <div class="row">
+      <button class="btn skip" data-skip="-10" disabled>⟲ 10s</button>
+      <button class="btn skip" data-skip="-5" disabled>⟲ 5s</button>
+    </div>
+    <div class="row">
+      <button class="btn skip" data-skip="5" disabled>5s ⟳</button>
+      <button class="btn skip" data-skip="10" disabled>10s ⟳</button>
+    </div>
+
+    <div class="label">Speed</div>
+    <div class="speeds">
+      <button class="btn speed" data-rate="0.75">0.75x</button>
+      <button class="btn speed on" data-rate="1">1x</button>
+      <button class="btn speed" data-rate="1.25">1.25x</button>
+      <button class="btn speed" data-rate="1.5">1.5x</button>
+    </div>
+  </div>
+
+  <audio id="audio" preload="auto"></audio>
+
+<script>
+  const audio = document.getElementById('audio');
+  const fileIn = document.getElementById('file');
+  const playBtn = document.getElementById('playBtn');
+  const seek = document.getElementById('seek');
+  const cur = document.getElementById('cur');
+  const dur = document.getElementById('dur');
+  const nameEl = document.getElementById('name');
+  const controls = document.querySelectorAll('.skip, #playBtn, #seek');
+  let url = null, rate = 1;
+
+  const fmt = s => {
+    if (!isFinite(s)) return '0:00';
+    s = Math.floor(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+  };
+
+  document.getElementById('openBtn').onclick = () => fileIn.click();
+
+  fileIn.onchange = () => {
+    const f = fileIn.files[0];
+    if (!f) return;
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(f);
+    audio.src = url;
+    audio.playbackRate = rate;
+    nameEl.textContent = f.name;
+    controls.forEach(c => c.disabled = false);
+    playBtn.textContent = '▶ Play';
+  };
+
+  audio.onloadedmetadata = () => {
+    seek.max = audio.duration;
+    dur.textContent = fmt(audio.duration);
+  };
+  audio.ontimeupdate = () => {
+    if (!seeking) seek.value = audio.currentTime;
+    cur.textContent = fmt(audio.currentTime);
+  };
+  audio.onplay = () => playBtn.textContent = '❚❚ Pause';
+  audio.onpause = () => playBtn.textContent = '▶ Play';
+  audio.onended = () => playBtn.textContent = '▶ Play';
+
+  playBtn.onclick = () => audio.paused ? audio.play() : audio.pause();
+
+  document.querySelectorAll('.skip').forEach(b => b.onclick = () => {
+    const t = audio.currentTime + Number(b.dataset.skip);
+    audio.currentTime = Math.max(0, Math.min(t, audio.duration || 0));
+  });
+
+  let seeking = false;
+  seek.oninput = () => { seeking = true; cur.textContent = fmt(seek.value); };
+  seek.onchange = () => { audio.currentTime = Number(seek.value); seeking = false; };
+
+  document.querySelectorAll('.speed').forEach(b => b.onclick = () => {
+    rate = Number(b.dataset.rate);
+    audio.playbackRate = rate;
+    document.querySelectorAll('.speed').forEach(x => x.classList.toggle('on', x === b));
+  });
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+  }
+</script>
+</body>
+</html>
